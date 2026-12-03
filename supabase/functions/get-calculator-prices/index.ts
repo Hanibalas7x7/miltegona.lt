@@ -10,20 +10,20 @@ const CORS_HEADERS = {
 
 // Default fallback prices (used if DB fetch fails)
 const DEFAULTS = {
-  painting_base:        9,  // €/m² base painting price (dark RAL)
+  painting_base:       10,  // €/m² base painting price (dark RAL)
   color_light_ral:      1,  // addon for light RAL
   color_metallic:       2,  // addon for metallic/pearlescent
   color_ncs:            4,  // addon for NCS / special
-  sandblasting:         10,  // €/m² sandblasting
-  primer:               9,  // €/m² primer
+  sandblasting:        12,  // €/m² sandblasting
+  primer:              10,  // €/m² primer
   min_order:           15,  // € minimum order
 };
 
 // Mapping: admin_settings key → internal price key
 const KEY_MAP: Record<string, string> = {
-  painting_price:          'painting_base',
-  priming_price:           'primer',
-  sandblasting_price:      'sandblasting',
+  calc_price_painting:     'painting_base',
+  calc_price_priming:      'primer',
+  calc_price_sandblasting: 'sandblasting',
   minimum_charge:          'min_order',
   calc_price_color_light_ral_addon:  'color_light_ral',
   calc_price_color_metallic_addon:   'color_metallic',
@@ -46,9 +46,9 @@ serve(async (req) => {
     const supabase = createClient(supabaseUrl, serviceKey);
 
     const keys = [
-      "painting_price",
-      "priming_price",
-      "sandblasting_price",
+      "calc_price_painting",
+      "calc_price_priming",
+      "calc_price_sandblasting",
       "minimum_charge",
       "calc_price_color_light_ral_addon",
       "calc_price_color_metallic_addon",

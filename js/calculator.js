@@ -16,12 +16,12 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // --- Prices loaded from Supabase (with fallback defaults) ---
     let PRICES = {
-        painting_base:   9,  // €/m² base painting (dark RAL)
+        painting_base:  10,  // €/m² base painting (dark RAL)
         color_light_ral: 1,  // addon for light RAL
         color_metallic:  2,  // addon for metallic/pearlescent
         color_ncs:       4,  // addon for NCS / special
-        sandblasting:    10,  // €/m² sandblasting
-        primer:          9,  // €/m² primer
+        sandblasting:   12,  // €/m² sandblasting
+        primer:         10,  // €/m² primer
         min_order:      15,  // € minimum order
     };
 
