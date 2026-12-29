@@ -4,6 +4,7 @@ Allow: /
 # Disallow admin panels and control systems
 Disallow: /kontrole/
 Disallow: /darbuotojai/
+Disallow: /gaminiai/
 Disallow: /atidaryti/
 Disallow: /en/workers/
 Disallow: /en/open/
