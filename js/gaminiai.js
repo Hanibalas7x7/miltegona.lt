@@ -11,14 +11,46 @@
     const NEW_PRICES_FROM = new Date(2027, 0, 1);
     const REFRESH_AFTER_MS = 30000;
 
+    // Lithuanian is the default; <html lang="en"> (/en/products/) switches every UI text to English
+    const IS_EN = document.documentElement.lang === 'en';
+    const tr = (lt, en) => (IS_EN ? en : lt);
+
+    // Messages returned by the edge functions are Lithuanian
+    const SERVER_EN = {
+        'Per daug bandymų. Bandykite vėliau.': 'Too many attempts. Try again later.',
+        'Authorization header privalomas': 'Authorization header is required',
+        'Netinkama sesija': 'Invalid session',
+        'Prieiga neleista': 'Access denied',
+        'Trūksta laukų': 'Missing fields',
+        'Trūksta gaminio ID': 'Missing product ID',
+        'Nėra ką keisti': 'Nothing to change',
+        'Pridėkite bent vieną nuotrauką': 'Add at least one photo',
+        'Neteisinga nuotrauka': 'Invalid photo',
+        'Nuotrauka per didelė': 'Photo is too large',
+        'Gaminys nerastas': 'Product not found',
+        'Užsakymas nerastas': 'Order not found',
+        'Neteisingas telefono numeris': 'Invalid phone number',
+        'Neteisingas SMS tipas': 'Invalid SMS type',
+        'Neteisinga data': 'Invalid date',
+        'Nežinomas veiksmas': 'Unknown action',
+        'Serverio klaida': 'Server error',
+        'Neteisingas el. paštas arba slaptažodis': 'Incorrect email or password',
+        'Vartotojas nerastas': 'User not found',
+        'Darbuotojas nerastas': 'Employee not found',
+        'El. paštas ir slaptažodis privalomi': 'Email and password are required',
+    };
+    const serverMsg = (msg) => (IS_EN ? (SERVER_EN[msg] || (/^Daugiausiai \d+ nuotrauk/.test(msg) ? msg.replace(/^Daugiausiai (\d+) nuotrauk\w*/, 'At most $1 photos') : msg)) : msg);
+
     const CATEGORIES = [
-        { key: 'sandblasted_tag', label: 'Dažymui', empty: 'Nėra gaminių, kuriuos reikia dažyti', action: 'Nudažytas', actionCls: 'blue', act: 'paint' },
-        { key: 'need_painting_tag', label: 'Smėliavimui', empty: 'Nėra gaminių, kuriuos reikia smėliuoti', action: 'Nusmėliuotas', actionCls: 'orange', act: 'sand' },
-        { key: 'painted_tag', label: 'Matavimui', empty: 'Nėra nudažytų gaminių', action: 'Matuojam', actionCls: 'green', act: 'measure' },
-        { key: 'measured_tag', label: 'Baigti', empty: 'Nėra baigtų gaminių' },
+        { key: 'sandblasted_tag', label: tr('Dažymui', 'To paint'), empty: tr('Nėra gaminių, kuriuos reikia dažyti', 'No products to paint'), action: tr('Nudažytas', 'Painted'), actionCls: 'blue', act: 'paint' },
+        { key: 'need_painting_tag', label: tr('Smėliavimui', 'To sandblast'), empty: tr('Nėra gaminių, kuriuos reikia smėliuoti', 'No products to sandblast'), action: tr('Nusmėliuotas', 'Sandblasted'), actionCls: 'orange', act: 'sand' },
+        { key: 'painted_tag', label: tr('Matavimui', 'To measure'), empty: tr('Nėra nudažytų gaminių', 'No painted products'), action: tr('Matuojam', 'Measure'), actionCls: 'green', act: 'measure' },
+        { key: 'measured_tag', label: tr('Baigti', 'Finished'), empty: tr('Nėra baigtų gaminių', 'No finished products') },
     ];
-    const VIEW_TITLES = { add: 'Pridėti gaminį', products: 'Gaminiai', today: 'Šiandien' };
+    const VIEW_TITLES = { add: tr('Pridėti gaminį', 'Add product'), products: tr('Gaminiai', 'Products'), today: tr('Šiandien', 'Today') };
+    // Stored values (used in the measurement text and price parsing) stay Lithuanian
     const MEASURE_TYPES = ['Tuščias', 'Viena pusė', 'Abipusis'];
+    const MEASURE_TYPE_LABELS = { 'Tuščias': tr('Tuščias', 'Empty'), 'Viena pusė': tr('Viena pusė', 'One side'), 'Abipusis': tr('Abipusis', 'Both sides') };
 
     function newAddForm() {
         return { smeliavimas: false, gruntavimas: false, useDate: false, date: '', spalva: '', klientas: '', pastabos: '', sendSms: true, pickedClient: null };
@@ -28,6 +60,8 @@
         user: null,
         images: [],
         settings: {},
+        paints: [],
+        paintsLoaded: false,
         view: 'products',
         category: 'sandblasted_tag',
         search: '',
@@ -40,6 +74,15 @@
     };
 
     const $ = (sel, root = document) => root.querySelector(sel);
+
+    // SVG icons: text symbols such as ✕ ☐ ＋ are missing from some phone fonts and render as empty boxes
+    const ICON_PATHS = {
+        x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+        plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+        square: '<rect x="3" y="3" width="18" height="18" rx="3"/>',
+        checkSquare: '<rect x="3" y="3" width="18" height="18" rx="3"/><polyline points="7 12.5 10.5 16 17 8.5"/>',
+    };
+    const icon = (name, size = 18) => `<svg class="svg-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
 
     // ---------- helpers ----------
     function esc(value) {
@@ -85,15 +128,15 @@
                 body: JSON.stringify({ action, ...payload }),
             });
         } catch (e) {
-            throw new Error('Nepavyko prisijungti prie serverio');
+            throw new Error(tr('Nepavyko prisijungti prie serverio', 'Could not connect to the server'));
         }
         let data = {};
         try { data = await res.json(); } catch (e) { /* non-JSON error body */ }
         if (!res.ok) {
             if (res.status === 401) {
-                logout('Sesija baigėsi, prisijunkite iš naujo');
+                logout(tr('Sesija baigėsi, prisijunkite iš naujo', 'Session expired, please sign in again'));
             }
-            const err = new Error(data.error || 'Serverio klaida');
+            const err = new Error(serverMsg(data.error || 'Serverio klaida'));
             err.status = res.status;
             throw err;
         }
@@ -141,7 +184,7 @@
                 showLogin();
             }
         } catch (e) {
-            showLogin('Nepavyko patikrinti sesijos. Bandykite vėliau.');
+            showLogin(tr('Nepavyko patikrinti sesijos. Bandykite vėliau.', 'Could not verify the session. Please try again later.'));
         }
     }
 
@@ -150,7 +193,7 @@
         const btn = $('#login-btn');
         const email = $('#email').value.trim().toLowerCase();
         const password = $('#password').value;
-        if (!email || !password) return showLogin('Įveskite el. paštą ir slaptažodį');
+        if (!email || !password) return showLogin(tr('Įveskite el. paštą ir slaptažodį', 'Enter your email and password'));
 
         btn.disabled = true;
         try {
@@ -160,13 +203,13 @@
                 body: JSON.stringify({ email, password }),
             });
             const data = await res.json();
-            if (!res.ok) return showLogin(data.error || 'Prisijungimo klaida');
+            if (!res.ok) return showLogin(serverMsg(data.error || tr('Prisijungimo klaida', 'Sign-in error')));
             localStorage.setItem(SESSION_KEY, data.sessionToken);
             state.user = data.user;
             $('#password').value = '';
             showApp();
         } catch (err) {
-            showLogin('Įvyko klaida. Bandykite vėliau.');
+            showLogin(tr('Įvyko klaida. Bandykite vėliau.', 'An error occurred. Please try again later.'));
         } finally {
             btn.disabled = false;
         }
@@ -182,6 +225,8 @@
             const data = await api('list');
             state.images = data.images || [];
             state.settings = data.settings || {};
+            state.paints = data.paints || [];
+            state.paintsLoaded = Array.isArray(data.paints);
             state.loadedAt = Date.now();
         } catch (e) {
             if (e.status !== 401) toast(e.message, true);
@@ -274,11 +319,11 @@
     function daysText(img, catKey) {
         const days = daysValue(img, catKey);
         if (img.completion_date) {
-            if (days > 0) return `Liko: ${days} d.`;
-            if (days === 0) return 'Šiandien';
-            return `Vėluoja: ${Math.abs(days)} d.`;
+            if (days > 0) return tr(`Liko: ${days} d.`, `Left: ${days} d.`);
+            if (days === 0) return tr('Šiandien', 'Today');
+            return tr(`Vėluoja: ${Math.abs(days)} d.`, `Overdue: ${Math.abs(days)} d.`);
         }
-        return `Dienos: ${days}`;
+        return tr(`Dienos: ${days}`, `Days: ${days}`);
     }
     function daysClass(img, catKey) {
         if (!img.completion_date) return 'days-late';
@@ -353,6 +398,70 @@
         return total;
     }
 
+    // ---------- Paint stock (port from Miltegona_Manager gallery_screen.dart) ----------
+    // Title like "9005sm Pulverit 4.5kg": RAL code + surface/gloss abbreviation + manufacturer + quantity
+    function paintTitle(p) {
+        let code = String(p.spalva ?? '').trim().toUpperCase();
+        if (code.startsWith('RAL')) code = code.replace('RAL', '').replace(/ /g, '');
+        const surface = String(p.pavirsus ?? '').toLowerCase().trim();
+        const gloss = String(p.blizgumas ?? '').toLowerCase().trim();
+
+        let abbr = '';
+        if (surface === 'apelsinas') abbr = 'ap';
+        else if (surface === 'smėlis') abbr = 'sm';
+        else if (surface === 'hammer') abbr = 'hm';
+        else if (surface === 'smooth') {
+            if (gloss.includes('glossy') || gloss.includes('high gloss') || gloss.includes('semigloss') || gloss.startsWith('gloss ')) abbr = 'bl';
+            else if (gloss.includes('matt') || gloss.includes('ultramatt') || gloss.includes('semimatt')) abbr = 'mt';
+        }
+
+        const manufacturer = String(p.gamintojas ?? '').trim();
+        const quantity = String(p.kiekis ?? '0');
+        let result = code + abbr;
+        if (manufacturer) result += (result ? ' ' : '') + manufacturer;
+        if (quantity) result += (result ? ' ' : '') + `${quantity.replace(/kg+/g, '')}kg`;
+        return result;
+    }
+
+    // "9005sm" or "9016bl 5010ap 9006mt" -> ["9005sm", ...] (4 digits + 2 letters)
+    function parseColorCodes(text) {
+        const codes = [];
+        for (const part of String(text || '').split(' ')) {
+            const m = part.trim().match(/(\d{4}[a-zA-Z]{2})/);
+            if (m) codes.push(m[1]);
+        }
+        return codes;
+    }
+
+    function hasEnoughQuantity(p) {
+        const qty = parseFloat(String(p.kiekis ?? '').replace(/[^\d.,]/g, '').replace(',', '.'));
+        return !isNaN(qty) && qty > 5;
+    }
+
+    function matchingPaints(colorText) {
+        const found = [];
+        for (const code of parseColorCodes(colorText)) {
+            for (const p of state.paints) {
+                if (paintTitle(p).toLowerCase().startsWith(code.toLowerCase())) found.push(p);
+            }
+        }
+        return found;
+    }
+
+    // Blue box: paints in stock with more than 5 kg; red box when none / not enough
+    function paintsBoxHtml(colorText, maxLines = Infinity) {
+        if (!state.paintsLoaded || !hasContent(colorText)) return '';
+        const all = matchingPaints(colorText);
+        if (!all.length) return `<div class="paints-box none"><div>${tr('Neturime', 'Not in stock')}</div></div>`;
+        const enough = all.filter(hasEnoughQuantity);
+        if (!enough.length) return `<div class="paints-box none"><div>${tr('Mažiau, nei 5kg', 'Less than 5 kg')}</div></div>`;
+
+        const line = (p) => `<div>${esc(`${p.ml_kodas ? p.ml_kodas + ' ' : ''}${paintTitle(p)}`)}</div>`;
+        const shown = enough.slice(0, maxLines).map(line).join('');
+        const more = enough.length > maxLines ? `<div>+${enough.length - maxLines}</div>` : '';
+        return `<div class="paints-box">${shown}${more}</div>`;
+    }
+
     // ---------- Modals ----------
     function openModal({ title, body, buttons = [], dismissOnBackdrop = false }) {
         const root = $('#modal-root');
@@ -360,7 +469,7 @@
         backdrop.className = 'modal-backdrop';
         backdrop.innerHTML = `
             <div class="modal" role="dialog" aria-modal="true">
-                <div class="modal-head"><h2>${esc(title)}</h2><button class="icon-btn" data-close aria-label="Uždaryti">✕</button></div>
+                <div class="modal-head"><h2>${esc(title)}</h2><button class="icon-btn" data-close aria-label="${tr('Uždaryti', 'Close')}">${icon('x', 22)}</button></div>
                 <div class="modal-body">${body}</div>
                 ${buttons.length ? '<div class="modal-foot"></div>' : ''}
             </div>`;
@@ -402,8 +511,8 @@
             title,
             body: `<p>${esc(text)}</p>`,
             buttons: [
-                { label: 'Ne', value: false },
-                { label: 'Taip', cls: 'btn-primary', value: true },
+                { label: tr('Ne', 'No'), value: false },
+                { label: tr('Taip', 'Yes'), cls: 'btn-primary', value: true },
             ],
         }).result.then((v) => v === true);
     }
@@ -443,20 +552,20 @@
             try { phone = (await api('order_phone', { orderCode: img.unique_code })).phone; } catch (e) { /* ask manually */ }
         }
         const modal = openModal({
-            title: 'Siųsti SMS?',
+            title: tr('Siųsti SMS?', 'Send SMS?'),
             body: `<p style="margin-bottom:12px">${phone
-                ? 'Ar siųsti klientui SMS, kad gaminys paruoštas atsiimti?'
-                : 'Nepavyko automatiškai rasti kliento telefono numerio. Jei norite siųsti SMS, įveskite jį čia:'}</p>
-                <div class="field"><label for="sms-phone">Telefono numeris</label>
-                <input class="input" id="sms-phone" type="tel" inputmode="tel" placeholder="06xxxxxxx arba +<šalies kodas>xxxxxxx" value="${esc(phone || '')}"></div>`,
+                ? tr('Ar siųsti klientui SMS, kad gaminys paruoštas atsiimti?', 'Send the customer an SMS that the product is ready for pickup?')
+                : tr('Nepavyko automatiškai rasti kliento telefono numerio. Jei norite siųsti SMS, įveskite jį čia:', 'The customer phone number could not be found automatically. To send an SMS, enter it here:')}</p>
+                <div class="field"><label for="sms-phone">${tr('Telefono numeris', 'Phone number')}</label>
+                <input class="input" id="sms-phone" type="tel" inputmode="tel" placeholder="${tr('06xxxxxxx arba +<šalies kodas>xxxxxxx', '06xxxxxxx or +<country code>xxxxxxx')}" value="${esc(phone || '')}"></div>`,
             buttons: [
-                { label: 'Ne', value: null },
+                { label: tr('Ne', 'No'), value: null },
                 {
-                    label: 'Taip', cls: 'btn-primary',
+                    label: tr('Taip', 'Yes'), cls: 'btn-primary',
                     onClick: (el) => {
                         modal.value = $('#sms-phone', el).value.trim();
-                        if (!modal.value) { toast('Įveskite telefono numerį', true); return false; }
-                        if (!normalizeMobile(modal.value)) { toast('Neteisingas telefono numeris', true); return false; }
+                        if (!modal.value) { toast(tr('Įveskite telefono numerį', 'Enter a phone number'), true); return false; }
+                        if (!normalizeMobile(modal.value)) { toast(tr('Neteisingas telefono numeris', 'Invalid phone number'), true); return false; }
                     },
                     value: undefined,
                 },
@@ -465,9 +574,9 @@
         if ((await modal.result) === null) return;
         try {
             await api('send_sms', { orderCode: img.unique_code, phoneNumber: modal.value, smsType: 'ready_for_pickup' });
-            toast('SMS užklausa išsiųsta');
+            toast(tr('SMS užklausa išsiųsta', 'SMS request sent'));
         } catch (e) {
-            if (e.status !== 401) toast(`SMS nepavyko: ${e.message}`, true);
+            if (e.status !== 401) toast(`${tr('SMS nepavyko', 'SMS failed')}: ${e.message}`, true);
         }
     }
 
@@ -495,20 +604,22 @@
     async function markSanded(img) {
         const needsPainting = isTrue(img.gruntavimas) || hasContent(img.spalva_ir_pavirsuis);
         const text = needsPainting
-            ? 'Ar tikrai šis gaminys nusmėliuotas ir gali eiti į dažymą?'
-            : 'Ar tikrai šis gaminys nusmėliuotas ir gali eiti į matavimą? (Dažymo nereikia)';
-        if (!(await confirmDialog('Patvirtinti', text))) return;
+            ? tr('Ar tikrai šis gaminys nusmėliuotas ir gali eiti į dažymą?', 'Is this product really sandblasted and ready for painting?')
+            : tr('Ar tikrai šis gaminys nusmėliuotas ir gali eiti į matavimą? (Dažymo nereikia)', 'Is this product really sandblasted and ready for measuring? (No painting needed)');
+        if (!(await confirmDialog(tr('Patvirtinti', 'Confirm'), text))) return;
         const fields = needsPainting ? { sandblasted_tag: true } : { sandblasted_tag: true, painted_tag: true };
         if (await updateImage(img, fields)) {
-            toast(needsPainting ? 'Gaminys perkeltas į dažymo kategoriją' : 'Gaminys perkeltas į matavimo kategoriją (dažymo nereikia)');
+            toast(needsPainting
+                ? tr('Gaminys perkeltas į dažymo kategoriją', 'Product moved to the painting category')
+                : tr('Gaminys perkeltas į matavimo kategoriją (dažymo nereikia)', 'Product moved to the measuring category (no painting needed)'));
             if (!needsPainting) await maybeSendReadyForPickupSms(img);
         }
     }
 
     async function markPainted(img) {
-        if (!(await confirmDialog('Patvirtinti', 'Ar tikrai šis gaminys nudažytas?'))) return;
+        if (!(await confirmDialog(tr('Patvirtinti', 'Confirm'), tr('Ar tikrai šis gaminys nudažytas?', 'Is this product really painted?')))) return;
         if (await updateImage(img, { painted_tag: true })) {
-            toast('Gaminys perkeltas į nudažytų kategoriją');
+            toast(tr('Gaminys perkeltas į nudažytų kategoriją', 'Product moved to the painted category'));
             await maybeSendReadyForPickupSms(img);
         }
     }
@@ -516,24 +627,26 @@
     // ---------- Measurements ----------
     function finishedMessage(img, text, setMeasured) {
         const price = calcPrice(img, text);
-        let msg = setMeasured ? 'Gaminys užbaigtas ir perkeltas į baigtų kategoriją' : 'Matmenys išsaugoti';
-        if (price > 0) msg += `\nApskaičiuota kaina: €${price.toFixed(2)}`;
+        let msg = setMeasured
+            ? tr('Gaminys užbaigtas ir perkeltas į baigtų kategoriją', 'Product finished and moved to the finished category')
+            : tr('Matmenys išsaugoti', 'Dimensions saved');
+        if (price > 0) msg += `\n${tr('Apskaičiuota kaina', 'Calculated price')}: €${price.toFixed(2)}`;
         return msg;
     }
 
     async function markFinished(img, { setMeasured }) {
         const modal = openModal({
-            title: 'Užbaigti gaminį',
-            body: `<div class="field"><label for="dims-text">Įveskite gaminio matmenis:</label>
-                   <textarea class="textarea" id="dims-text" rows="3" placeholder="Gaminio matmenys">${esc(img.matmenys || '')}</textarea></div>
-                   <button type="button" class="btn btn-block" id="dims-advanced" style="color:#fb923c">Detaliau su kainos skaičiavimu</button>`,
+            title: tr('Užbaigti gaminį', 'Finish product'),
+            body: `<div class="field"><label for="dims-text">${tr('Įveskite gaminio matmenis:', 'Enter the product dimensions:')}</label>
+                   <textarea class="textarea" id="dims-text" rows="3" placeholder="${tr('Gaminio matmenys', 'Product dimensions')}">${esc(img.matmenys || '')}</textarea></div>
+                   <button type="button" class="btn btn-block" id="dims-advanced" style="color:#fb923c">${tr('Detaliau su kainos skaičiavimu', 'Detailed, with price calculation')}</button>`,
             buttons: [
-                { label: 'Atšaukti', value: null },
+                { label: tr('Atšaukti', 'Cancel'), value: null },
                 {
-                    label: 'Patvirtinti', cls: 'btn-primary',
+                    label: tr('Patvirtinti', 'Confirm'), cls: 'btn-primary',
                     onClick: (el) => {
                         const text = $('#dims-text', el).value.trim();
-                        if (setMeasured && !text) { toast('Įveskite matmenis', true); return false; }
+                        if (setMeasured && !text) { toast(tr('Įveskite matmenis', 'Enter the dimensions'), true); return false; }
                         modal.value = text;
                     },
                     value: undefined,
@@ -601,35 +714,35 @@
 
         const rowHtml = (r, i) => `
             <div class="m-row" data-i="${i}">
-                <div class="m-head"><span>Matmuo ${i + 1}</span>${rows.length > 1 ? '<button type="button" class="icon-btn" data-rm aria-label="Šalinti">🗑</button>' : ''}</div>
+                <div class="m-head"><span>${tr('Matmuo', 'Item')} ${i + 1}</span>${rows.length > 1 ? `<button type="button" class="icon-btn" data-rm aria-label="${tr('Šalinti', 'Remove')}">🗑</button>` : ''}</div>
                 <div class="m-grid">
-                    <div class="field"><label>Vnt.</label><input class="input" data-f="qty" type="number" inputmode="numeric" min="1" step="1" value="${esc(r.qty)}"></div>
-                    <div class="field"><label>Aukštis</label><input class="input" data-f="h" type="number" inputmode="numeric" min="0" step="1" value="${esc(r.h)}"></div>
-                    <div class="field"><label>Ilgis</label><input class="input" data-f="l" type="number" inputmode="numeric" min="0" step="1" value="${esc(r.l)}"></div>
-                    <div class="field"><label>Gylis</label><input class="input" data-f="d" type="number" inputmode="numeric" min="0" step="1" value="${esc(r.d)}"></div>
+                    <div class="field"><label>${tr('Vnt.', 'Qty')}</label><input class="input" data-f="qty" type="number" inputmode="numeric" min="1" step="1" value="${esc(r.qty)}"></div>
+                    <div class="field"><label>${tr('Aukštis', 'Height')}</label><input class="input" data-f="h" type="number" inputmode="numeric" min="0" step="1" value="${esc(r.h)}"></div>
+                    <div class="field"><label>${tr('Ilgis', 'Length')}</label><input class="input" data-f="l" type="number" inputmode="numeric" min="0" step="1" value="${esc(r.l)}"></div>
+                    <div class="field"><label>${tr('Gylis', 'Depth')}</label><input class="input" data-f="d" type="number" inputmode="numeric" min="0" step="1" value="${esc(r.d)}"></div>
                 </div>
                 <div class="m-grid" style="grid-template-columns:1fr 1fr">
-                    <div class="field"><label>Tipas</label><select class="select" data-f="type">${MEASURE_TYPES.map((t) => `<option ${t === r.type ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-                    <div class="field"><label>Svoris (kg)</label><input class="input" data-f="weight" type="number" inputmode="decimal" min="0" step="any" value="${esc(r.weight)}"></div>
+                    <div class="field"><label>${tr('Tipas', 'Type')}</label><select class="select" data-f="type">${MEASURE_TYPES.map((t) => `<option value="${t}" ${t === r.type ? 'selected' : ''}>${MEASURE_TYPE_LABELS[t]}</option>`).join('')}</select></div>
+                    <div class="field"><label>${tr('Svoris (kg)', 'Weight (kg)')}</label><input class="input" data-f="weight" type="number" inputmode="decimal" min="0" step="any" value="${esc(r.weight)}"></div>
                 </div>
-                ${hasSanding ? `<label class="check"><input type="checkbox" data-f="painted" ${r.painted ? 'checked' : ''}>Buvo dažytas (smėliavimas 2x)</label>` : ''}
-                <div class="field" style="margin:0"><label>Pastabos</label><input class="input" data-f="notes" type="text" value="${esc(r.notes)}"></div>
+                ${hasSanding ? `<label class="check"><input type="checkbox" data-f="painted" ${r.painted ? 'checked' : ''}>${tr('Buvo dažytas (smėliavimas 2x)', 'Previously painted (sandblasting 2x)')}</label>` : ''}
+                <div class="field" style="margin:0"><label>${tr('Pastabos', 'Notes')}</label><input class="input" data-f="notes" type="text" value="${esc(r.notes)}"></div>
             </div>`;
 
         const bodyHtml = () => `<div id="m-rows">${rows.map(rowHtml).join('')}</div>
-            <button type="button" class="btn btn-block" id="m-add">＋ Pridėti matmenį</button>
+            <button type="button" class="btn btn-block" id="m-add">${icon('plus', 16)} ${tr('Pridėti matmenį', 'Add item')}</button>
             <div class="price-box" id="m-price" hidden></div>`;
 
         const modal = openModal({
-            title: 'Detalūs gaminio matmenys',
+            title: tr('Detalūs gaminio matmenys', 'Detailed product dimensions'),
             body: bodyHtml(),
             buttons: [
-                { label: 'Atšaukti', value: null },
+                { label: tr('Atšaukti', 'Cancel'), value: null },
                 {
-                    label: 'Išsaugoti', cls: 'btn-primary',
+                    label: tr('Išsaugoti', 'Save'), cls: 'btn-primary',
                     onClick: () => {
                         const text = buildMeasurementText(rows);
-                        if (!text) { toast('Įveskite bent vieną matmenį', true); return false; }
+                        if (!text) { toast(tr('Įveskite bent vieną matmenį', 'Enter at least one dimension'), true); return false; }
                         modal.value = text;
                     },
                     value: undefined,
@@ -641,7 +754,7 @@
             const box = $('#m-price', modal.el);
             const price = calcPrice(img, buildMeasurementText(rows));
             box.hidden = price <= 0;
-            box.textContent = `Apskaičiuota kaina: €${price.toFixed(2)}`;
+            box.textContent = `${tr('Apskaičiuota kaina', 'Calculated price')}: €${price.toFixed(2)}`;
         };
         const rerender = () => {
             $('.modal-body', modal.el).innerHTML = bodyHtml();
@@ -673,11 +786,25 @@
             const fields = setMeasured ? { matmenys: modal.value, measured_tag: true } : { matmenys: modal.value };
             if (await updateImage(img, fields)) {
                 const price = calcPrice(img, modal.value);
-                let msg = `Detalūs matmenys išsaugoti${setMeasured ? ' ir gaminys užbaigtas' : ''}`;
-                if (price > 0) msg += `\nApskaičiuota kaina: €${price.toFixed(2)}`;
+                let msg = tr('Detalūs matmenys išsaugoti', 'Detailed dimensions saved') + (setMeasured ? tr(' ir gaminys užbaigtas', ' and product finished') : '');
+                if (price > 0) msg += `\n${tr('Apskaičiuota kaina', 'Calculated price')}: €${price.toFixed(2)}`;
                 toast(msg);
             }
         });
+    }
+
+    // Stored measurement text keeps the Lithuanian format (shared with Miltegona_Manager); translate it only for display
+    function displayDims(text) {
+        const s = String(text ?? '');
+        if (!IS_EN) return s;
+        return s
+            .replace(/(\d+)vnt/g, '$1 pcs')
+            .replace(/\(Tuščias\)/g, '(Empty)')
+            .replace(/\(Viena pusė\)/g, '(One side)')
+            .replace(/\(Abipusis\)/g, '(Both sides)')
+            .replace(/\[Buvo dažytas\]/g, '[Previously painted]')
+            .replace(/\{Svoris:/g, '{Weight:')
+            .replace(/\{Pastabos:/g, '{Notes:');
     }
 
     // ---------- Cards ----------
@@ -687,32 +814,32 @@
         const category = CATEGORIES.find((c) => c.key === catKey);
         const price = hasContent(img.matmenys) ? calcPrice(img, img.matmenys) : 0;
         const tags = [];
-        if (isTrue(img.smeliavimas)) tags.push('<span class="tag-sm">✔ Smėl.</span>');
-        if (isTrue(img.gruntavimas)) tags.push('<span class="tag-gr">✔ Grunt.</span>');
-        if (isTrue(img.delivered_tag)) tags.push('<span class="tag-del">🚚 Atid.</span>');
-        if (isTrue(img.paid_tag)) tags.push('<span class="tag-paid">€ Apm.</span>');
-        if (img.completion_date) tags.push('<span class="tag-term">📅 Terminas</span>');
+        if (isTrue(img.smeliavimas)) tags.push(`<span class="tag-sm">✔ ${tr('Smėl.', 'Sandbl.')}</span>`);
+        if (isTrue(img.gruntavimas)) tags.push(`<span class="tag-gr">✔ ${tr('Grunt.', 'Prime')}</span>`);
+        if (isTrue(img.delivered_tag)) tags.push(`<span class="tag-del">🚚 ${tr('Atid.', 'Deliv.')}</span>`);
+        if (isTrue(img.paid_tag)) tags.push(`<span class="tag-paid">€ ${tr('Apm.', 'Paid')}</span>`);
+        if (img.completion_date) tags.push(`<span class="tag-term">📅 ${tr('Terminas', 'Deadline')}</span>`);
 
         return `
         <article class="card" data-id="${esc(img.id)}">
             <div class="card-main" data-act="details" data-id="${esc(img.id)}">
                 <div class="card-img">
                     ${urls[0] ? `<img src="${esc(urls[0])}" alt="" loading="lazy">` : ''}
-                    ${urls.length > 1 ? `<span class="photo-count">${urls.length} nuotr.</span>` : ''}
-                    ${showToday ? `<button type="button" class="today-toggle ${isTrue(img.do_today_tag) ? 'on' : ''}" data-act="today" data-id="${esc(img.id)}" aria-label="Daryti šiandien">${isTrue(img.do_today_tag) ? '☑' : '☐'}</button>` : ''}
+                    ${urls.length > 1 ? `<span class="photo-count">${urls.length} ${tr('nuotr.', 'photos')}</span>` : ''}
+                    ${showToday ? `<button type="button" class="today-toggle ${isTrue(img.do_today_tag) ? 'on' : ''}" data-act="today" data-id="${esc(img.id)}" aria-label="${tr('Daryti šiandien', 'Do today')}">${icon(isTrue(img.do_today_tag) ? 'checkSquare' : 'square', 24)}</button>` : ''}
                 </div>
                 <div class="card-info">
                     ${tags.length ? `<div class="tags">${tags.join('')}</div>` : ''}
-                    ${hasContent(img.spalva_ir_pavirsuis) ? `<div class="line color"><span class="ico">🎨</span><span>${esc(img.spalva_ir_pavirsuis)}</span></div>` : ''}
+                    ${hasContent(img.spalva_ir_pavirsuis) ? `<div class="line color"><span class="ico">🎨</span><span>${esc(img.spalva_ir_pavirsuis)}</span></div>${showToday ? paintsBoxHtml(img.spalva_ir_pavirsuis, 2) : ''}` : ''}
                     ${hasContent(img.pastabos) ? `<div class="line note"><span class="ico">📝</span><span class="clamp-1">${esc(img.pastabos)}</span></div>` : ''}
-                    ${hasContent(img.matmenys) ? `<div class="line dims"><span class="ico">📏</span><span class="clamp-2">${esc(img.matmenys)}</span></div>` : ''}
-                    ${price > 0 ? `<div class="line price"><span class="ico">€</span><span>Kaina: €${price.toFixed(2)}</span></div>` : ''}
+                    ${hasContent(img.matmenys) ? `<div class="line dims"><span class="ico">📏</span><span class="clamp-2">${esc(displayDims(img.matmenys))}</span></div>` : ''}
+                    ${price > 0 ? `<div class="line price"><span class="ico">€</span><span>${tr('Kaina', 'Price')}: €${price.toFixed(2)}</span></div>` : ''}
                     ${hasContent(img.klientas) ? `<div class="line client"><span class="ico">👤</span><span>${esc(img.klientas)}</span></div>` : ''}
                     <div class="date-row"><span>${esc(formatDate(img.upload_date))}</span><span class="${daysClass(img, catKey)}">${esc(daysText(img, catKey))}</span></div>
-                    ${img.unique_code ? `<div class="line code"><span class="ico">▣</span><span>Kodas: ${esc(img.unique_code)}</span></div>` : ''}
+                    ${img.unique_code ? `<div class="line code"><span class="ico">🔖</span><span>${tr('Kodas', 'Code')}: ${esc(img.unique_code)}</span></div>` : ''}
                 </div>
             </div>
-            ${category && category.action ? `<button type="button" class="card-action ${category.actionCls}" data-act="${category.act}" data-id="${esc(img.id)}">☐ ${esc(category.action)}</button>` : ''}
+            ${category && category.action ? `<button type="button" class="card-action ${category.actionCls}" data-act="${category.act}" data-id="${esc(img.id)}">${icon('square', 15)}<span>${esc(category.action)}</span></button>` : ''}
         </article>`;
     }
 
@@ -758,7 +885,7 @@
                 <div class="subtabs" id="subtabs"></div>
                 <div class="page">
                     <div class="toolbar">
-                        <input class="input" type="search" id="product-search" placeholder="Ieškoti..." value="${esc(state.search)}">
+                        <input class="input" type="search" id="product-search" placeholder="${tr('Ieškoti...', 'Search...')}" value="${esc(state.search)}">
                         <span class="total" id="product-total"></span>
                     </div>
                     <div id="product-list"></div>
@@ -775,13 +902,14 @@
 
         const category = CATEGORIES.find((c) => c.key === state.category);
         const items = imagesForCategory(state.category).filter((img) => matchesSearch(img, state.search));
-        $('#product-total').textContent = `${items.length} ${items.length === 1 ? 'gaminys' : 'gaminiai'}`;
+        const productsWord = (n) => (IS_EN ? (n === 1 ? 'product' : 'products') : (n === 1 ? 'gaminys' : 'gaminiai'));
+        $('#product-total').textContent = `${items.length} ${productsWord(items.length)}`;
 
         const list = $('#product-list');
         if (state.loading && state.images.length === 0) {
-            list.innerHTML = '<div class="loading">Kraunama...</div>';
+            list.innerHTML = `<div class="loading">${tr('Kraunama...', 'Loading...')}</div>`;
         } else if (!items.length) {
-            list.innerHTML = emptyHtml('📦', state.search ? `Nerasta gaminių pagal „${state.search}“` : category.empty);
+            list.innerHTML = emptyHtml('📦', state.search ? tr(`Nerasta gaminių pagal „${state.search}“`, `No products found for “${state.search}”`) : category.empty);
         } else {
             list.innerHTML = `<div class="grid">${items.map((img) => cardHtml(img, state.category)).join('')}</div>`;
         }
@@ -789,15 +917,16 @@
 
     function renderToday() {
         const items = todayImages();
+        const word = IS_EN ? (items.length === 1 ? 'product' : 'products') : (items.length === 1 ? 'gaminys' : 'gaminiai');
         $('#view').innerHTML = `
             <div class="page">
-                <div class="toolbar"><span class="total" id="today-total">${items.length} ${items.length === 1 ? 'gaminys' : 'gaminiai'}</span></div>
+                <div class="toolbar"><span class="total" id="today-total">${items.length} ${word}</span></div>
                 <div id="today-list">${
                     state.loading && state.images.length === 0
-                        ? '<div class="loading">Kraunama...</div>'
+                        ? `<div class="loading">${tr('Kraunama...', 'Loading...')}</div>`
                         : items.length
                             ? `<div class="grid">${items.map((img) => cardHtml(img, cardCategory(img))).join('')}</div>`
-                            : emptyHtml('📅', 'Nėra gaminių pažymėtų šiandienai')
+                            : emptyHtml('📅', tr('Nėra gaminių pažymėtų šiandienai', 'No products marked for today'))
                 }</div>
             </div>`;
     }
@@ -810,25 +939,25 @@
         $('#view').innerHTML = `
             <div class="page form-narrow">
                 <div class="photo-actions">
-                    <label class="btn btn-green">📷 Fotoaparatas<input type="file" accept="image/*" capture="environment" id="photo-cam" hidden></label>
-                    <label class="btn">🖼 Galerija<input type="file" accept="image/*" multiple id="photo-gal" hidden></label>
+                    <label class="btn btn-green">📷 ${tr('Fotoaparatas', 'Camera')}<input type="file" accept="image/*" capture="environment" id="photo-cam" hidden></label>
+                    <label class="btn">🖼 ${tr('Galerija', 'Gallery')}<input type="file" accept="image/*" multiple id="photo-gal" hidden></label>
                 </div>
                 <div id="photo-area"></div>
 
-                <label class="check"><input type="checkbox" id="f-smel" ${f.smeliavimas ? 'checked' : ''}>Smėliavimas</label>
-                <label class="check"><input type="checkbox" id="f-grunt" ${f.gruntavimas ? 'checked' : ''}>Gruntavimas</label>
-                <label class="check"><input type="checkbox" id="f-use-date" ${f.useDate ? 'checked' : ''}>Atidavimo data<span class="meta" id="f-date-meta"></span></label>
+                <label class="check"><input type="checkbox" id="f-smel" ${f.smeliavimas ? 'checked' : ''}>${tr('Smėliavimas', 'Sandblasting')}</label>
+                <label class="check"><input type="checkbox" id="f-grunt" ${f.gruntavimas ? 'checked' : ''}>${tr('Gruntavimas', 'Priming')}</label>
+                <label class="check"><input type="checkbox" id="f-use-date" ${f.useDate ? 'checked' : ''}>${tr('Atidavimo data', 'Delivery date')}<span class="meta" id="f-date-meta"></span></label>
                 <div class="field" id="f-date-wrap" ${f.useDate ? '' : 'hidden'}><input class="input" type="date" id="f-date" min="${minDate}" value="${esc(f.date)}"></div>
-                <label class="check"><input type="checkbox" id="f-sms" ${f.sendSms ? 'checked' : ''}>Siųsti SMS klientui<span class="meta">po įkėlimo</span></label>
+                <label class="check"><input type="checkbox" id="f-sms" ${f.sendSms ? 'checked' : ''}>${tr('Siųsti SMS klientui', 'Send SMS to customer')}<span class="meta">${tr('po įkėlimo', 'after upload')}</span></label>
 
-                <div class="field" style="margin-top:16px"><label for="f-spalva">Spalva ir paviršius</label>
-                    <input class="input" id="f-spalva" placeholder="Pvz.: Balta matinė" value="${esc(f.spalva)}"></div>
-                <div class="field"><label for="f-klientas">Klientas</label>
-                    <div class="suggest"><input class="input" id="f-klientas" placeholder="Kliento vardas - pradėkite rašyti" autocomplete="off" value="${esc(f.klientas)}"><div class="suggest-list" id="f-suggest" hidden></div></div></div>
-                <div class="field"><label for="f-pastabos">Pastabos</label>
-                    <textarea class="textarea" id="f-pastabos" rows="2" placeholder="Papildoma informacija, pastabos">${esc(f.pastabos)}</textarea></div>
+                <div class="field" style="margin-top:16px"><label for="f-spalva">${tr('Spalva ir paviršius', 'Color and surface')}</label>
+                    <input class="input" id="f-spalva" placeholder="${tr('Pvz.: Balta matinė', 'E.g. White matt')}" value="${esc(f.spalva)}"></div>
+                <div class="field"><label for="f-klientas">${tr('Klientas', 'Customer')}</label>
+                    <div class="suggest"><input class="input" id="f-klientas" placeholder="${tr('Kliento vardas - pradėkite rašyti', 'Customer name - start typing')}" autocomplete="off" value="${esc(f.klientas)}"><div class="suggest-list" id="f-suggest" hidden></div></div></div>
+                <div class="field"><label for="f-pastabos">${tr('Pastabos', 'Notes')}</label>
+                    <textarea class="textarea" id="f-pastabos" rows="2" placeholder="${tr('Papildoma informacija, pastabos', 'Additional information, notes')}">${esc(f.pastabos)}</textarea></div>
 
-                <button type="button" class="btn btn-primary btn-block" id="f-submit">Įkelti</button>
+                <button type="button" class="btn btn-primary btn-block" id="f-submit">${tr('Įkelti', 'Upload')}</button>
             </div>`;
 
         const bind = (sel, key, prop = 'value') => $(sel).addEventListener('input', (e) => { f[key] = e.target[prop]; });
@@ -842,7 +971,7 @@
 
         const dateMeta = () => {
             const d = f.useDate && f.date ? new Date(`${f.date}T12:00:00`) : null;
-            $('#f-date-meta').textContent = d ? `${f.date} (${Math.max(0, Math.ceil((d - new Date()) / DAY_MS))} d.)` : '';
+            $('#f-date-meta').textContent = d ? `${f.date} (${Math.max(0, Math.ceil((d - new Date()) / DAY_MS))} ${tr('d.', 'days')})` : '';
         };
         $('#f-use-date').addEventListener('change', (e) => {
             f.useDate = e.target.checked;
@@ -867,8 +996,8 @@
         const area = $('#photo-area');
         if (!area) return;
         area.innerHTML = state.addPhotos.length
-            ? `<div class="thumbs">${state.addPhotos.map((p, i) => `<div class="thumb"><img src="${p.preview}" alt=""><button type="button" data-rm-photo="${i}" aria-label="Pašalinti">✕</button></div>`).join('')}</div>`
-            : '<div class="photo-empty">Nuotrauka nepasirinkta</div>';
+            ? `<div class="thumbs">${state.addPhotos.map((p, i) => `<div class="thumb"><img src="${p.preview}" alt=""><button type="button" data-rm-photo="${i}" aria-label="${tr('Pašalinti', 'Remove')}">${icon('x', 16)}</button></div>`).join('')}</div>`
+            : `<div class="photo-empty">${tr('Nuotrauka nepasirinkta', 'No photo selected')}</div>`;
         area.querySelectorAll('[data-rm-photo]').forEach((b) => b.addEventListener('click', () => {
             const [removed] = state.addPhotos.splice(+b.dataset.rmPhoto, 1);
             URL.revokeObjectURL(removed.preview);
@@ -884,7 +1013,7 @@
             const url = URL.createObjectURL(file);
             const img = new Image();
             img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-            img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Nepavyko nuskaityti nuotraukos')); };
+            img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(tr('Nepavyko nuskaityti nuotraukos', 'Could not read the photo'))); };
             img.src = url;
         });
     }
@@ -899,7 +1028,7 @@
         canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
         if (bitmap.close) bitmap.close();
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
-        if (!blob) throw new Error('Nepavyko suspausti nuotraukos');
+        if (!blob) throw new Error(tr('Nepavyko suspausti nuotraukos', 'Could not compress the photo'));
         return blob;
     }
 
@@ -907,7 +1036,7 @@
         return new Promise((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(String(reader.result).split(',')[1]);
-            reader.onerror = () => reject(new Error('Nepavyko nuskaityti nuotraukos'));
+            reader.onerror = () => reject(new Error(tr('Nepavyko nuskaityti nuotraukos', 'Could not read the photo')));
             reader.readAsDataURL(blob);
         });
     }
@@ -916,7 +1045,7 @@
         const files = Array.from(input.files || []);
         input.value = '';
         for (const file of files) {
-            if (state.addPhotos.length >= 10) { toast('Daugiausiai 10 nuotraukų', true); break; }
+            if (state.addPhotos.length >= 10) { toast(tr('Daugiausiai 10 nuotraukų', 'At most 10 photos'), true); break; }
             try {
                 const blob = await compressImage(file);
                 state.addPhotos.push({ blob, preview: URL.createObjectURL(blob) });
@@ -971,13 +1100,13 @@
     async function submitAdd() {
         if (state.submitting) return;
         const f = state.addForm;
-        if (!state.addPhotos.length) return toast('Pridėkite bent vieną nuotrauką', true);
-        if (f.useDate && !f.date) return toast('Pasirinkite atidavimo datą', true);
+        if (!state.addPhotos.length) return toast(tr('Pridėkite bent vieną nuotrauką', 'Add at least one photo'), true);
+        if (f.useDate && !f.date) return toast(tr('Pasirinkite atidavimo datą', 'Select a delivery date'), true);
 
         state.submitting = true;
         const btn = $('#f-submit');
         btn.disabled = true;
-        btn.textContent = 'Keliama...';
+        btn.textContent = tr('Keliama...', 'Uploading...');
         try {
             const photos = [];
             for (const p of state.addPhotos) photos.push({ data: await blobToBase64(p.blob) });
@@ -1008,26 +1137,26 @@
             if (sendSms && smsPhone) {
                 try {
                     await api('send_sms', { orderCode: res.uniqueCode, phoneNumber: smsPhone, smsType: 'order_created' });
-                    smsNote = `<p style="margin-top:10px;color:var(--text-dim);font-size:13px">SMS klientui išsiųsta (${esc(smsPhone)}).</p>`;
+                    smsNote = `<p style="margin-top:10px;color:var(--text-dim);font-size:13px">${tr('SMS klientui išsiųsta', 'SMS sent to the customer')} (${esc(smsPhone)}).</p>`;
                 } catch (e) {
-                    smsNote = `<p style="margin-top:10px;color:#ff6b6b;font-size:13px">SMS nepavyko: ${esc(e.message)}</p>`;
+                    smsNote = `<p style="margin-top:10px;color:#ff6b6b;font-size:13px">${tr('SMS nepavyko', 'SMS failed')}: ${esc(e.message)}</p>`;
                 }
             } else if (sendSms) {
-                smsNote = '<p style="margin-top:10px;color:var(--text-dim);font-size:13px">SMS neišsiųsta - nerastas kliento telefono numeris.</p>';
+                smsNote = `<p style="margin-top:10px;color:var(--text-dim);font-size:13px">${tr('SMS neišsiųsta - nerastas kliento telefono numeris.', 'SMS not sent - customer phone number not found.')}</p>`;
             }
 
             openModal({
-                title: 'Sėkmingai įkelta!',
-                body: `<p>Gaminys sėkmingai įkeltas.</p>
-                       <div class="code-box"><div style="font-size:12px;color:var(--text-dim)">Užsakymo kodas:</div><div class="code">${esc(res.uniqueCode)}</div></div>${smsNote}`,
-                buttons: [{ label: 'Gerai', cls: 'btn-primary' }],
+                title: tr('Sėkmingai įkelta!', 'Uploaded successfully!'),
+                body: `<p>${tr('Gaminys sėkmingai įkeltas.', 'The product was uploaded successfully.')}</p>
+                       <div class="code-box"><div style="font-size:12px;color:var(--text-dim)">${tr('Užsakymo kodas', 'Order code')}:</div><div class="code">${esc(res.uniqueCode)}</div></div>${smsNote}`,
+                buttons: [{ label: tr('Gerai', 'OK'), cls: 'btn-primary' }],
             });
         } catch (e) {
             if (e.status !== 401) toast(e.message, true);
         } finally {
             state.submitting = false;
             const again = $('#f-submit');
-            if (again) { again.disabled = false; again.textContent = 'Įkelti'; }
+            if (again) { again.disabled = false; again.textContent = tr('Įkelti', 'Upload'); }
         }
     }
 
@@ -1095,7 +1224,7 @@
         const root = $('#modal-root');
         const box = document.createElement('div');
         box.className = 'lightbox';
-        box.innerHTML = '<button type="button" class="lightbox-close" aria-label="Uždaryti">✕</button><div class="lb-slider"></div>';
+        box.innerHTML = `<button type="button" class="lightbox-close" aria-label="${tr('Uždaryti', 'Close')}">${icon('x', 24)}</button><div class="lb-slider"></div>`;
         root.appendChild(box);
         document.body.classList.add('modal-open');
 
@@ -1123,8 +1252,8 @@
     // ---------- Details / edit ----------
     async function addPhotosToExisting(img, files) {
         const room = 10 - imageUrls(img).length;
-        if (room <= 0) return toast('Daugiausiai 10 nuotraukų', true);
-        toast('Keliamos nuotraukos...');
+        if (room <= 0) return toast(tr('Daugiausiai 10 nuotraukų', 'At most 10 photos'), true);
+        toast(tr('Keliamos nuotraukos...', 'Uploading photos...'));
         try {
             const photos = [];
             for (const file of files.slice(0, room)) {
@@ -1134,7 +1263,7 @@
             const res = await api('add_photos', { id: img.id, photos });
             Object.assign(img, res.image);
             refreshView();
-            toast('Nuotrauka pridėta sėkmingai!');
+            toast(tr('Nuotrauka pridėta sėkmingai!', 'Photo added successfully!'));
             return true;
         } catch (e) {
             if (e.status !== 401) toast(e.message, true);
@@ -1144,14 +1273,14 @@
     async function deleteProduct(img) {
         const count = imageUrls(img).length;
         const text = count > 1
-            ? `Ar tikrai norite ištrinti šį įrašą su ${count} nuotraukomis?`
-            : 'Ar tikrai norite ištrinti šį gaminį?';
-        if (!(await confirmDialog('Ištrinti gaminį', text))) return;
+            ? tr(`Ar tikrai norite ištrinti šį įrašą su ${count} nuotraukomis?`, `Are you sure you want to delete this record with ${count} photos?`)
+            : tr('Ar tikrai norite ištrinti šį gaminį?', 'Are you sure you want to delete this product?');
+        if (!(await confirmDialog(tr('Ištrinti gaminį', 'Delete product'), text))) return;
         try {
             await api('delete', { id: img.id });
             state.images = state.images.filter((i) => i !== img);
             refreshView();
-            toast('Gaminys ištrintas');
+            toast(tr('Gaminys ištrintas', 'Product deleted'));
         } catch (e) {
             if (e.status !== 401) toast(e.message, true);
         }
@@ -1162,30 +1291,33 @@
         const price = hasContent(img.matmenys) ? calcPrice(img, img.matmenys) : 0;
         const phone = extractPhoneFromKlientas(img.klientas);
         const row = (k, v) => v ? `<div class="detail-row"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>` : '';
+        const yes = tr('✔ Taip', '✔ Yes');
+        const no = tr('✖ Ne', '✖ No');
 
         const modal = openModal({
-            title: 'Gaminio informacija',
+            title: tr('Gaminio informacija', 'Product information'),
             dismissOnBackdrop: true,
             body: `
                 ${urls.length ? '<div id="d-slider" class="inline"></div>' : ''}
                 <div class="status-toggles" style="margin-top:0;margin-bottom:10px">
-                    <label class="btn btn-sm">📷 Fotoaparatas<input type="file" accept="image/*" capture="environment" data-add-photos hidden></label>
-                    <label class="btn btn-sm">🖼 Galerija<input type="file" accept="image/*" multiple data-add-photos hidden></label>
-                    <button type="button" class="btn btn-sm btn-danger" data-delete>🗑 Ištrinti</button>
+                    <label class="btn btn-sm">📷 ${tr('Fotoaparatas', 'Camera')}<input type="file" accept="image/*" capture="environment" data-add-photos hidden></label>
+                    <label class="btn btn-sm">🖼 ${tr('Galerija', 'Gallery')}<input type="file" accept="image/*" multiple data-add-photos hidden></label>
+                    <button type="button" class="btn btn-sm btn-danger" data-delete>🗑 ${tr('Ištrinti', 'Delete')}</button>
                 </div>
-                ${row('Kodas', img.unique_code ? `<strong style="letter-spacing:2px;color:#60a5fa">${esc(img.unique_code)}</strong>` : '')}
-                ${row('Įkėlimo data', esc(formatDate(img.upload_date)))}
-                ${row('Terminas', img.completion_date ? `${esc(formatDate(img.completion_date))} (${esc(daysText(img, ''))})` : '')}
-                ${row('Smėliavimas', isTrue(img.smeliavimas) ? '✔ Taip' : '✖ Ne')}
-                ${row('Gruntavimas', isTrue(img.gruntavimas) ? '✔ Taip' : '✖ Ne')}
-                ${row('Spalva', esc(img.spalva_ir_pavirsuis))}
-                ${row('Klientas', `${esc(img.klientas)}${phone ? ` <a href="tel:${esc(phone)}" class="btn btn-sm" style="margin-left:6px">📞 Skambinti</a>` : ''}`)}
-                ${row('Matmenys', esc(img.matmenys))}
-                ${row('Kaina', price > 0 ? `€${price.toFixed(2)}` : '')}
-                ${row('Pastabos', esc(img.pastabos))}`,
+                ${row(tr('Kodas', 'Code'), img.unique_code ? `<strong style="letter-spacing:2px;color:#60a5fa">${esc(img.unique_code)}</strong>` : '')}
+                ${row(tr('Įkėlimo data', 'Upload date'), esc(formatDate(img.upload_date)))}
+                ${row(tr('Terminas', 'Deadline'), img.completion_date ? `${esc(formatDate(img.completion_date))} (${esc(daysText(img, ''))})` : '')}
+                ${row(tr('Smėliavimas', 'Sandblasting'), isTrue(img.smeliavimas) ? yes : no)}
+                ${row(tr('Gruntavimas', 'Priming'), isTrue(img.gruntavimas) ? yes : no)}
+                ${row(tr('Spalva', 'Color'), esc(img.spalva_ir_pavirsuis))}
+                ${row(tr('Dažai sandėlyje', 'Paint in stock'), (isPaintReady(img) || isSandReady(img)) ? paintsBoxHtml(img.spalva_ir_pavirsuis) : '')}
+                ${row(tr('Klientas', 'Customer'), `${esc(img.klientas)}${phone ? ` <a href="tel:${esc(phone)}" class="btn btn-sm" style="margin-left:6px">📞 ${tr('Skambinti', 'Call')}</a>` : ''}`)}
+                ${row(tr('Matmenys', 'Dimensions'), esc(displayDims(img.matmenys)))}
+                ${row(tr('Kaina', 'Price'), price > 0 ? `€${price.toFixed(2)}` : '')}
+                ${row(tr('Pastabos', 'Notes'), esc(img.pastabos))}`,
             buttons: [
-                { label: 'Matuojam', cls: 'btn-green', value: 'measure' },
-                { label: 'Redaguoti', value: 'edit' },
+                { label: tr('Matuojam', 'Measure'), cls: 'btn-green', value: 'measure' },
+                { label: tr('Redaguoti', 'Edit'), value: 'edit' },
             ],
         });
 
@@ -1223,24 +1355,24 @@
         const modal = openModal({
             title: 'Redaguoti',
             body: `
-                <div class="field-label">Procesai</div>
-                ${chk('e-smel', 'Smėliavimas', img.smeliavimas)}
-                ${chk('e-grunt', 'Gruntavimas', img.gruntavimas)}
-                <div class="field-label" style="margin-top:14px">Darbų eiga</div>
-                ${chk('e-sand', 'Nusmėliuotas', img.sandblasted_tag)}
-                ${chk('e-painted', 'Baigtas ir gali būti matuojamas', img.painted_tag)}
-                ${chk('e-measured', 'Pamatuotas', img.measured_tag)}
-                ${chk('e-today', 'Daryti šiandien', img.do_today_tag)}
-                <div class="field" style="margin-top:14px"><label for="e-date">Atidavimo terminas</label>
-                    <div style="display:flex;gap:8px"><input class="input" type="date" id="e-date" value="${esc(toDateInput(img.completion_date))}"><button type="button" class="btn" id="e-date-clear">Valyti</button></div></div>
-                <div class="field"><label for="e-spalva">Spalva ir paviršius</label><input class="input" id="e-spalva" value="${esc(img.spalva_ir_pavirsuis || '')}"></div>
-                <div class="field"><label for="e-klientas">Klientas</label>
+                <div class="field-label">${tr('Procesai', 'Processes')}</div>
+                ${chk('e-smel', tr('Smėliavimas', 'Sandblasting'), img.smeliavimas)}
+                ${chk('e-grunt', tr('Gruntavimas', 'Priming'), img.gruntavimas)}
+                <div class="field-label" style="margin-top:14px">${tr('Darbų eiga', 'Progress')}</div>
+                ${chk('e-sand', tr('Nusmėliuotas', 'Sandblasted'), img.sandblasted_tag)}
+                ${chk('e-painted', tr('Baigtas ir gali būti matuojamas', 'Finished and ready for measuring'), img.painted_tag)}
+                ${chk('e-measured', tr('Pamatuotas', 'Measured'), img.measured_tag)}
+                ${chk('e-today', tr('Daryti šiandien', 'Do today'), img.do_today_tag)}
+                <div class="field" style="margin-top:14px"><label for="e-date">${tr('Atidavimo terminas', 'Delivery deadline')}</label>
+                    <div style="display:flex;gap:8px"><input class="input" type="date" id="e-date" value="${esc(toDateInput(img.completion_date))}"><button type="button" class="btn" id="e-date-clear">${tr('Valyti', 'Clear')}</button></div></div>
+                <div class="field"><label for="e-spalva">${tr('Spalva ir paviršius', 'Color and surface')}</label><input class="input" id="e-spalva" value="${esc(img.spalva_ir_pavirsuis || '')}"></div>
+                <div class="field"><label for="e-klientas">${tr('Klientas', 'Customer')}</label>
                     <div class="suggest"><input class="input" id="e-klientas" autocomplete="off" value="${esc(img.klientas || '')}"><div class="suggest-list" id="e-suggest" hidden></div></div></div>
-                <div class="field"><label for="e-pastabos">Pastabos</label><textarea class="textarea" id="e-pastabos" rows="2">${esc(img.pastabos || '')}</textarea></div>`,
+                <div class="field"><label for="e-pastabos">${tr('Pastabos', 'Notes')}</label><textarea class="textarea" id="e-pastabos" rows="2">${esc(img.pastabos || '')}</textarea></div>`,
             buttons: [
-                { label: 'Atšaukti', value: null },
+                { label: tr('Atšaukti', 'Cancel'), value: null },
                 {
-                    label: 'Išsaugoti', cls: 'btn-primary',
+                    label: tr('Išsaugoti', 'Save'), cls: 'btn-primary',
                     onClick: (el) => {
                         const next = {
                             smeliavimas: $('#e-smel', el).checked,
@@ -1276,10 +1408,11 @@
         modal.result.then(async (ok) => {
             if (ok === null) return;
             const changed = modal.value;
-            if (!Object.keys(changed).length) return toast('Jokie duomenys nepasikeitė');
+            if (!Object.keys(changed).length) return toast(tr('Jokie duomenys nepasikeitė', 'No data was changed'));
             const justPainted = changed.painted_tag === true;
             if (await updateImage(img, changed)) {
-                toast(Object.keys(changed).length === 1 ? 'Atnaujintas 1 laukas' : `Atnaujinta ${Object.keys(changed).length} laukų`);
+                const n = Object.keys(changed).length;
+                toast(tr(n === 1 ? 'Atnaujintas 1 laukas' : `Atnaujinta ${n} laukų`, n === 1 ? '1 field updated' : `${n} fields updated`));
                 if (justPainted) await maybeSendReadyForPickupSms(img);
             }
         });

@@ -3,7 +3,7 @@
 (function () {
     'use strict';
     var KEY = 'miltegona_lang';
-    var LT_TO_EN = { '/darbuotojai/': '/en/workers/', '/atidaryti/': '/en/open/' };
+    var LT_TO_EN = { '/darbuotojai/': '/en/workers/', '/atidaryti/': '/en/open/', '/gaminiai/': '/en/products/' };
 
     function get() {
         try { return localStorage.getItem(KEY); } catch (e) { return null; }

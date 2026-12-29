@@ -2,7 +2,7 @@
 // Products (images table) workflow for the employee web page /gaminiai/.
 // Same auth as other darbuotojai-* functions: Bearer session token of an employee/admin.
 //
-// POST { action: 'list' }                                  -> { images, settings }
+// POST { action: 'list' }                                  -> { images, settings, paints }
 // POST { action: 'clients' }                               -> { clients }
 // POST { action: 'update', id, fields }                    -> { image }
 // POST { action: 'create', fields, photos: [{ data }] }    -> { image, uniqueCode }
@@ -226,7 +226,16 @@ serve(async (req) => {
       const settings: Record<string, string> = {};
       for (const row of settingRows ?? []) settings[row.setting_key] = row.setting_value;
 
-      return json({ images: images ?? [], settings });
+      // Paint stock (same table the Manager app uses); a failure here must not break the product list
+      const { data: paintRows } = await supabaseAdmin
+        .from('added_paints')
+        .select('ml_kodas, gamintojas, spalva, blizgumas, pavirsus, kiekis')
+        .order('ml_kodas');
+      // deno-lint-ignore no-explicit-any
+      const paints = ((paintRows ?? []) as any[]).filter((p) =>
+        (p.gamintojas ?? '').toString().trim() !== '' || (p.spalva ?? '').toString().trim() !== '');
+
+      return json({ images: images ?? [], settings, paints });
     }
 
     if (action === 'clients') {

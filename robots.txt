@@ -5,6 +5,7 @@ Allow: /
 Disallow: /kontrole/
 Disallow: /darbuotojai/
 Disallow: /gaminiai/
+Disallow: /en/products/
 Disallow: /atidaryti/
 Disallow: /en/workers/
 Disallow: /en/open/
